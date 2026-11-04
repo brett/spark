@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# data-safety-spool <copy> <type>: keep the note on stdin as this copy's newest
+# note of that type, for data-safety-send. A collector never sends for itself.
+#
+# One short lock covers replacing a spool file, and the sender holds the same
+# lock while it compares and removes a file after a 204, so a newer note cannot
+# be deleted (spec section 3). A note read in full before the lock, so a slow
+# writer holds nothing. A waiter gives up after DATA_SAFETY_LOCK_WAIT seconds.
+#
+# Exit 0 when the note is in place, 1 otherwise, with the reason on stderr.
+#
+# Plain bash taking every command from PATH. The same bytes are installed on the
+# laptop by spark (roles/restash/files/data-safety/), so change both.
+set -uo pipefail
+
+me=data-safety-spool
+die() {
+  printf '%s: %s\n' "$me" "$*" >&2
+  exit 1
+}
+
+(($# == 2)) || die "usage: $me <copy> <type>"
+copy=$1
+type=$2
+# Each becomes part of a file name.
+[[ $copy =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || die "not a copy id"
+[[ $type == query || $type == check ]] || die "not a note type"
+
+dir=${DATA_SAFETY_DIR:-/var/spool/data-safety}
+lock_wait=${DATA_SAFETY_LOCK_WAIT:-10}
+
+umask 077
+mkdir -p "$dir/notes" || die "$copy: cannot make $dir/notes"
+# The dot keeps it out of the sender's *.json, and the same directory makes the
+# rename atomic.
+tmp=$(mktemp "$dir/notes/.tmp.XXXXXX") || die "$copy: cannot write in $dir/notes"
+trap 'rm -f "$tmp"' EXIT
+cat >"$tmp" || die "$copy: cannot store the note"
+[[ -s $tmp ]] || die "$copy: an empty note"
+
+exec 9>"$dir/.lock" || die "$copy: cannot open the lock"
+flock -w "$lock_wait" 9 || die "$copy: lock held past ${lock_wait}s; note not replaced"
+mv -f "$tmp" "$dir/notes/$copy.$type.json" 9>&- || die "$copy: cannot replace the note"
+exit 0

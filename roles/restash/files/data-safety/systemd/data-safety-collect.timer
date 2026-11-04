@@ -1,0 +1,10 @@
+[Unit]
+Description=Data safety: daily query, on trusted networks
+PartOf=restash.target
+
+[Timer]
+OnCalendar=*-*-* 12:00:00
+Persistent=true
+
+[Install]
+WantedBy=restash.target

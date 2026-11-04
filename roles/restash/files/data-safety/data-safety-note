@@ -1,0 +1,230 @@
+#!/usr/bin/env bash
+# data-safety-note: the laptop's collector for the fleet console's Data safety
+# view. Asks each restash repository about its newest real backup, reads
+# resnap's darkstar marker, and leaves one query note per copy through
+# data-safety-spool. It ends by starting data-safety-send, and never sends itself.
+#
+# A small adapter of enki's pkgs/data-safety/src/data-safety-collect, by the same
+# rule: `snapshots` with no --path and no --latest, and selection here. A snapshot
+# is a candidate when it has at least one path and every path is exactly one of
+# expected-paths; the newest by instant is the evidence, and a root it lacks is
+# coverage `missing`, never an older snapshot. The copy ids are the list's
+# (enki's modules/nix/_data-safety.nix).
+#
+# It sources no config, so a changed restash.conf reads `empty`, loudly, until the
+# list and expected-paths follow. Nothing hooks restash-backup@.
+#
+# Every operation is bounded, and it exits 0 whatever happened, unless it cannot
+# start at all.
+#
+#   DATA_SAFETY_DIR          the spool (default /var/spool/data-safety; the unit
+#                            sets ~/.local/state/data-safety)
+#   DATA_SAFETY_OP_TIMEOUT   one query (default 120)
+#   DATA_SAFETY_KILL_AFTER   SIGKILL this much after TERM (default 10)
+#   DATA_SAFETY_DEADLINE     no new query after this (default 600)
+#   DATA_SAFETY_LOCK_WAIT    a note's wait for the spool lock (default 10)
+#   DATA_SAFETY_EXPECTED     default /usr/local/share/data-safety/expected-paths
+#   DATA_SAFETY_MARKER       default /var/lib/resnap/darkstar.ok
+set -uo pipefail
+
+me=data-safety-note
+log() { printf '%s: %s\n' "$me" "$*" >&2; }
+
+op_timeout=${DATA_SAFETY_OP_TIMEOUT:-120}
+kill_after=${DATA_SAFETY_KILL_AFTER:-10}
+deadline=${DATA_SAFETY_DEADLINE:-600}
+lock_wait=${DATA_SAFETY_LOCK_WAIT:-10}
+expected_file=${DATA_SAFETY_EXPECTED:-/usr/local/share/data-safety/expected-paths}
+marker=${DATA_SAFETY_MARKER:-/var/lib/resnap/darkstar.ok}
+host=obsidian
+
+work=$(mktemp -d) && rc=0 || rc=$?
+if ((rc != 0)); then
+  log "cannot make a working directory (rc=$rc)"
+  exit 2
+fi
+trap 'rm -rf "$work"' EXIT
+
+# A missing list is a list of nothing: every snapshot is then no candidate, and
+# the copies read `empty`.
+expected=$(jq -Rsc 'split("\n") | map(select(length > 0))' "$expected_file") && rc=0 || rc=$?
+if ((rc != 0)); then
+  log "cannot read $expected_file (rc=$rc)"
+  expected='[]'
+fi
+
+write_note() { # <copy> <result> [code] [repo_id] [newest_id] [newest_at] [captured_at] [coverage JSON]
+  local copy=$1 result=$2 code=${3:-} repo=${4:-} newest=${5:-} newest_at=${6:-} captured=${7:-} coverage=${8:-null}
+  local observed rc
+  observed=$(date -u +%Y-%m-%dT%H:%M:%SZ) && rc=0 || rc=$?
+  if ((rc != 0)); then
+    log "$copy: no note written: no clock"
+    return 0
+  fi
+  jq -cn --arg copy "$copy" --arg observed "$observed" --arg result "$result" --arg code "$code" \
+    --arg repo "$repo" --arg newest "$newest" --arg newest_at "$newest_at" --arg captured "$captured" \
+    --argjson coverage "$coverage" '
+    def opt: if . == "" then null else . end;
+    {
+      schema_version: 1, type: "query", copy: $copy, observed_at: $observed,
+      result: $result, error_code: ($code | opt), repo_id: ($repo | opt),
+      newest_id: ($newest | opt), newest_at: ($newest_at | opt), captured_at: ($captured | opt),
+      coverage: $coverage
+    }' >"$work/note" && rc=0 || rc=$?
+  if ((rc != 0)); then
+    log "$copy: no note written: jq failed"
+    return 0
+  fi
+  timeout -k 1 $((lock_wait + 5)) data-safety-spool "$copy" query <"$work/note" && rc=0 || rc=$?
+  if ((rc != 0)); then
+    log "$copy: no note written (spool exit $rc)"
+    return 0
+  fi
+  log "$copy: $result${code:+ $code}"
+}
+
+# bounded <out> <err> <cmd...>: sets op_rc. To files, never $(...), so a surviving
+# child cannot hold a pipe open. stderr reaches the journal and no note.
+bounded() {
+  local out=$1 err=$2
+  shift 2
+  op_rc=0
+  timeout -k "$kill_after" "$op_timeout" "$@" >"$out" 2>"$err" </dev/null || op_rc=$?
+  if [[ -s $err ]]; then
+    head -c 4096 "$err" >&2
+    printf '\n' >&2
+  fi
+}
+timed_out() { ((op_rc == 124 || op_rc == 137)); }
+
+# shellcheck disable=SC2016 # jq's own variables
+select_snapshot='
+  def epoch:
+    (.[0:19] + "Z" | fromdateiso8601)
+    - (if endswith("Z") then 0
+      else (.[-6:-5]) as $sign
+        | ((.[-5:-3] | tonumber) * 3600 + (.[-2:] | tonumber) * 60)
+        | if $sign == "-" then -. else . end
+      end);
+  def nanos: (capture("\\.(?<f>[0-9]+)") // {f: ""}) | (.f + "000000000")[0:9] | tonumber;
+  def timeRE: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$";
+  def sound:
+    type == "object"
+    and (.id | type == "string" and test("^[0-9a-f]{64}$"))
+    and (.time | type == "string" and test(timeRE))
+    and ((.paths // []) | type == "array" and all(.[]; type == "string"));
+  def candidate:
+    (.paths // []) as $p | ($p | length) > 0 and all($p[]; . as $x | any($expected[]; . == $x));
+  if length != 1 then error("want one JSON document") else .[0] end
+  | if type != "array" then error("not an array")
+    elif all(.[]; sound) | not then error("a snapshot lacks a sound id, time or paths")
+    else . end
+  | map(select(candidate))
+  | if length == 0 then {found: false}
+    else
+      map(. + {e: (.time | epoch), n: (.time | nanos)})
+      | max_by([.e, .n, .id])
+      | (.paths | unique) as $held
+      | ($expected | unique) as $want
+      | ([$want[] | . as $x | select(any($held[]; . == $x))] | length) as $n
+      | {
+        found: true, id, at: (.e | todate),
+        coverage: {expected: ($want | length), included: $n, missing: (($want | length) - $n), read_errors: null}
+      }
+    end
+'
+
+restash_copy() { # <copy> <repo>
+  local copy=$1 repo=$2 repo_id rc
+  if ((SECONDS >= deadline)); then
+    write_note "$copy" query-failed timeout
+    return 0
+  fi
+  bounded "$work/config" "$work/config.err" restash "$repo" run cat config --no-lock --no-cache
+  if timed_out; then
+    write_note "$copy" query-failed timeout
+    return 0
+  fi
+  if ((op_rc != 0)); then
+    write_note "$copy" query-failed repo-id-failed
+    return 0
+  fi
+  repo_id=$(jq -er '.id | select(type == "string" and test("^[0-9a-f]{64}$"))' "$work/config" 2>/dev/null) && rc=0 || rc=$?
+  if ((rc != 0)); then
+    write_note "$copy" query-failed repo-id-failed
+    return 0
+  fi
+  if ((SECONDS >= deadline)); then
+    write_note "$copy" query-failed timeout
+    return 0
+  fi
+  bounded "$work/snapshots" "$work/snapshots.err" restash "$repo" run snapshots --json --no-lock --no-cache --host "$host"
+  if timed_out; then
+    write_note "$copy" query-failed timeout
+    return 0
+  fi
+  case $op_rc in
+    0) ;;
+    10)
+      write_note "$copy" query-failed repo-missing
+      return 0
+      ;;
+    11)
+      write_note "$copy" query-failed repo-locked
+      return 0
+      ;;
+    12)
+      write_note "$copy" query-failed bad-password
+      return 0
+      ;;
+    *)
+      write_note "$copy" query-failed restic-failed
+      return 0
+      ;;
+  esac
+  timeout -k 1 30 jq -es --argjson expected "$expected" "$select_snapshot" "$work/snapshots" >"$work/selected" 2>"$work/selected.err" && rc=0 || rc=$?
+  if ((rc != 0)); then
+    log "$copy: unexpected output from snapshots: $(head -c 200 "$work/selected.err")"
+    write_note "$copy" query-failed bad-output
+    return 0
+  fi
+  if [[ $(jq -r '.found' "$work/selected") != true ]]; then
+    write_note "$copy" empty "" "$repo_id"
+    return 0
+  fi
+  local at
+  at=$(jq -r '.at' "$work/selected")
+  write_note "$copy" ok "" "$repo_id" "$(jq -r '.id' "$work/selected")" "$at" "$at" "$(jq -c '.coverage' "$work/selected")"
+}
+
+# "Last run recorded", never "current": the marker is resnap's last success, not
+# the drive's contents. A marker that cannot be looked at is not an absent one.
+marker_copy() { # <copy>
+  local copy=$1 mtime at rc
+  mtime=$(stat -c %Y "$marker" 2>"$work/stat.err") && rc=0 || rc=$?
+  if ((rc == 0)); then
+    at=$(date -u -d "@$mtime" +%Y-%m-%dT%H:%M:%SZ) && rc=0 || rc=$?
+    if ((rc != 0)); then
+      write_note "$copy" query-failed marker-unreadable
+      return 0
+    fi
+    write_note "$copy" ok "" "" "" "" "$at"
+    return 0
+  fi
+  if grep -q 'No such file' "$work/stat.err"; then
+    write_note "$copy" empty
+    return 0
+  fi
+  head -c 400 "$work/stat.err" >&2
+  write_note "$copy" query-failed marker-unreadable
+}
+
+restash_copy obsidian-restash-sftp sftp
+restash_copy obsidian-restash-b2 b2
+marker_copy obsidian-usb-darkstar
+
+timeout -k 1 5 systemctl --user start --no-block data-safety-send.service </dev/null && rc=0 || rc=$?
+if ((rc != 0)); then
+  log "could not start data-safety-send.service (rc=$rc); its timer will run it"
+fi
+exit 0

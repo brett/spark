@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# Tests for data-safety-note, run by hand from this directory: stubs for restash,
+# systemctl and curl first on PATH, with the spool next to it. Nothing here touches
+# a real repository, spool or unit. Run as a normal user: the unreadable marker
+# case relies on file modes.
+#
+#   ./data-safety-note-test
+set -uo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+W=$(mktemp -d)
+trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/stubs" "$W/bins"
+cp -f "$here/data-safety-note" "$here/data-safety-spool" "$W/bins/"
+failures=0
+cases=0
+
+# enki's pkgs/enki-console/internal/datasafety/testdata/note-query.json, pasted.
+want_keys='["captured_at","copy","coverage","error_code","newest_at","newest_id","observed_at","repo_id","result","schema_version","type"]'
+
+fail() {
+  failures=$((failures + 1))
+  printf 'FAIL [%s]: %s\n' "$name" "$*"
+  sed 's/^/    | /' "$C/log"
+}
+
+id64() { printf "$1%.0s" {1..64}; }
+snap() { jq -cn --arg id "$(id64 "$1")" --arg t "$2" '{id: $id, time: $t, paths: $ARGS.positional}' --args -- "${@:3}"; }
+A=$(id64 a)
+B=$(id64 b)
+R=$(id64 f)
+
+cat >"$W/stubs/restash" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"\$STUB/calls"
+repo=\$1
+case "\$2 \$3 \$4" in
+"run cat config") sub=config ;;
+"run snapshots --json") sub=snapshots ;;
+*) echo "unexpected: \$*" >&2; exit 99 ;;
+esac
+if [[ -e \$STUB/\$repo.\$sub.hang ]]; then trap '' TERM; exec sleep 1000; fi
+if [[ -e \$STUB/\$repo.\$sub.out ]]; then cat "\$STUB/\$repo.\$sub.out"; fi
+exit "\$(cat "\$STUB/\$repo.\$sub.rc" 2>/dev/null || echo 0)"
+EOF
+cat >"$W/stubs/systemctl" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STUB/systemctl"
+EOF
+cat >"$W/stubs/curl" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STUB/curl"
+EOF
+chmod +x "$W/stubs/"* "$W/bins/"*
+
+printf '/r/a\n/r/b\n' >"$W/expected"
+
+new_case() {
+  name=$1
+  cases=$((cases + 1))
+  C=$(mktemp -d "$W/case.XXXXXX")
+  export STUB=$C
+  : >"$C/log"
+  for r in sftp b2; do
+    jq -cn --arg id "$R" '{version: 2, id: $id}' >"$C/$r.config.out"
+    echo '[]' >"$C/$r.snapshots.out"
+  done
+  touch "$C/marker"
+  touch -d @1793700000 "$C/marker"
+  marker=$C/marker
+  op=30
+}
+run() {
+  local t0=$SECONDS
+  env PATH="$W/stubs:$W/bins:$PATH" DATA_SAFETY_DIR="$C/spool" DATA_SAFETY_EXPECTED="$W/expected" DATA_SAFETY_MARKER="$marker" \
+    DATA_SAFETY_OP_TIMEOUT="$op" DATA_SAFETY_KILL_AFTER=1 DATA_SAFETY_LOCK_WAIT=2 \
+    data-safety-note >>"$C/log" 2>&1
+  rc=$?
+  elapsed=$((SECONDS - t0))
+  ((rc == 0)) || fail "exit $rc, want 0"
+  local f
+  for f in "$C/spool/notes/"*.json; do
+    [[ -e $f ]] || continue
+    [[ $(jq -c 'keys' "$f") == "$want_keys" ]] || fail "$(basename "$f"): key set $(jq -c 'keys' "$f")"
+  done
+  [[ ! -e $C/curl ]] || fail "a collect run called curl: $(cat "$C/curl")"
+  grep -qx 'start --no-block data-safety-send.service\|--user start --no-block data-safety-send.service' "$C/systemctl" || fail "the sender was not started"
+}
+note() { jq -e "$2" "$C/spool/notes/$1.query.json" >/dev/null 2>&1 || fail "$1: want $2, got $(cat "$C/spool/notes/$1.query.json" 2>/dev/null || echo no-note)"; }
+
+new_case "ok"
+printf '[%s,%s]\n' "$(snap a 2026-11-02T04:00:00.123456789-08:00 /r/a /r/b)" "$(snap b 2026-11-03T04:00:53.83096763-08:00 /r/b /r/a)" >"$C/sftp.snapshots.out"
+run
+note obsidian-restash-sftp ".result == \"ok\" and .repo_id == \"$R\" and .newest_id == \"$B\" and .captured_at == \"2026-11-03T12:00:53Z\" and .newest_at == .captured_at"
+note obsidian-restash-sftp '.coverage == {expected: 2, included: 2, missing: 0, read_errors: null}'
+grep -qx 'sftp run snapshots --json --no-lock --no-cache --host obsidian' "$C/calls" || fail "the listing's argv"
+grep -qx 'sftp run cat config --no-lock --no-cache' "$C/calls" || fail "the config's argv"
+if grep -qE -- '--path|--latest' "$C/calls"; then fail "--path or --latest was passed"; fi
+
+new_case "incomplete"
+printf '[%s,%s]\n' "$(snap a 2026-11-02T04:00:00-08:00 /r/a /r/b)" "$(snap b 2026-11-03T04:00:00-08:00 /r/a)" >"$C/sftp.snapshots.out"
+run
+note obsidian-restash-sftp ".newest_id == \"$B\" and .coverage == {expected: 2, included: 1, missing: 1, read_errors: null}"
+
+new_case "manual ignored"
+printf '[%s,%s,%s]\n' "$(snap a 2026-11-02T04:00:00-08:00 /r/a /r/b)" "$(snap b 2026-11-03T04:00:00-08:00 /home/brett/x)" "$(snap c 2026-11-03T05:00:00-08:00 /r/a/sub)" >"$C/sftp.snapshots.out"
+run
+note obsidian-restash-sftp ".newest_id == \"$A\" and .coverage.missing == 0"
+
+new_case "[]"
+run
+note obsidian-restash-sftp ".result == \"empty\" and .repo_id == \"$R\" and .newest_id == null and .coverage == null"
+
+new_case "restash exit 12 on the listing, and on the config"
+echo 12 >"$C/sftp.snapshots.rc"
+echo 12 >"$C/b2.config.rc"
+run
+note obsidian-restash-sftp '.result == "query-failed" and .error_code == "bad-password" and .repo_id == null'
+note obsidian-restash-b2 '.result == "query-failed" and .error_code == "repo-id-failed"'
+if grep -q '^b2 run snapshots' "$C/calls"; then fail "snapshots called after the config failed"; fi
+
+new_case "restash hang"
+touch "$C/sftp.config.hang" "$C/b2.snapshots.hang"
+op=2
+run
+note obsidian-restash-sftp '.result == "query-failed" and .error_code == "timeout"'
+note obsidian-restash-b2 '.result == "query-failed" and .error_code == "timeout"'
+((elapsed <= 10)) || fail "took ${elapsed}s"
+note obsidian-usb-darkstar '.result == "ok"'
+
+new_case "marker present"
+run
+note obsidian-usb-darkstar '.result == "ok" and .captured_at == "2026-11-03T10:00:00Z" and .newest_id == null and .repo_id == null and .coverage == null'
+
+new_case "marker absent"
+rm -f "$marker"
+run
+note obsidian-usb-darkstar '.result == "empty" and .error_code == null and .captured_at == null'
+
+new_case "marker unreadable"
+mkdir -p "$C/locked"
+touch "$C/locked/marker"
+chmod 000 "$C/locked"
+marker=$C/locked/marker
+run
+chmod 755 "$C/locked"
+note obsidian-usb-darkstar '.result == "query-failed" and .error_code == "marker-unreadable"'
+
+new_case "a changed restash.conf reads empty, loudly: no list, no candidates"
+printf '[%s]\n' "$(snap a 2026-11-02T04:00:00-08:00 /other)" >"$C/sftp.snapshots.out"
+run
+note obsidian-restash-sftp '.result == "empty"'
+
+echo "data-safety-note-test: $cases cases, $failures failures"
+((failures == 0))

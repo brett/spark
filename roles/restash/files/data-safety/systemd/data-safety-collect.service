@@ -1,0 +1,10 @@
+[Unit]
+Description=Data safety: query the restash repositories and the darkstar marker
+
+[Service]
+Type=oneshot
+# A login shell, as restash-backup@ has, for restash's environment and PATH.
+ExecStart=-/bin/sh -l -c 'exec data-safety-note'
+Environment=DATA_SAFETY_DIR=%h/.local/state/data-safety
+TimeoutStartSec=30min
+Restart=no

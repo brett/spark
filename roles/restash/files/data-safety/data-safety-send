@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# data-safety-send: one pass over the spool, oldest note first, one at a time.
+#
+#   204                     the note is delivered: remove it unless a newer one
+#                           has replaced it meanwhile
+#   400, 403, 413, 422      refused: it stays and is logged, and the pass goes on,
+#                           since the console would refuse it again whatever
+#                           happens to the others
+#   anything else, or a     the console is not taking notes: this note and the
+#   curl failure            rest stay for the next pass
+#
+# A note superseded locally has already gone (data-safety-spool replaces it), and
+# the POST holds no lock, so a slow console never blocks a collector. Comparing
+# and removing happen under the one short lock, so a newer note cannot be deleted
+# (spec section 3).
+#
+# Always exits 0 once it has started: the next pass is the retry, and a failed
+# unit would degrade the host (spec section 6).
+#
+#   DATA_SAFETY_URL          where to POST (required)
+#   DATA_SAFETY_DIR          the spool (default /var/spool/data-safety)
+#   DATA_SAFETY_OP_TIMEOUT   curl's total for one note (default 120; units set 10)
+#   DATA_SAFETY_KILL_AFTER   SIGKILL this much after TERM (default 10)
+#   DATA_SAFETY_DEADLINE     the whole pass (default 600; units set 120)
+#   DATA_SAFETY_LOCK_WAIT    how long to wait for the lock (default 10)
+#
+# Plain bash taking every command from PATH. The same bytes are installed on the
+# laptop by spark (roles/restash/files/data-safety/), so change both.
+set -uo pipefail
+
+me=data-safety-send
+log() { printf '%s: %s\n' "$me" "$*" >&2; }
+
+dir=${DATA_SAFETY_DIR:-/var/spool/data-safety}
+url=${DATA_SAFETY_URL:-}
+op_timeout=${DATA_SAFETY_OP_TIMEOUT:-120}
+kill_after=${DATA_SAFETY_KILL_AFTER:-10}
+deadline=${DATA_SAFETY_DEADLINE:-600}
+lock_wait=${DATA_SAFETY_LOCK_WAIT:-10}
+
+if [[ -z $url ]]; then
+  log "DATA_SAFETY_URL is not set; nothing sent"
+  exit 0
+fi
+if [[ ! -d $dir/notes ]]; then
+  log "no $dir/notes; nothing to send"
+  exit 0
+fi
+
+umask 077
+# Under the spool, because this unit's filesystem is read-only everywhere else.
+sending=$dir/.sending.$$
+answer=$dir/.answer.$$
+trap 'rm -f "$sending" "$answer"' EXIT
+
+# What a killed writer or a killed pass left behind.
+find "$dir" "$dir/notes" -maxdepth 1 -type f \( -name '.tmp.*' -o -name '.sending.*' -o -name '.answer.*' \) -mmin +60 -delete
+
+# Remove $1 only if it still holds what was sent. The children give fd 9 up, so
+# nothing that outlives this step can keep the lock.
+remove_if_unchanged() {
+  local note=$1 wait=$lock_wait left
+  left=$((deadline - SECONDS))
+  if ((left < 1)); then left=1; fi
+  if ((left < wait)); then wait=$left; fi
+  if ! exec 9>"$dir/.lock"; then
+    log "$(basename "$note"): delivered, but the lock cannot be opened; it stays"
+    return 0
+  fi
+  if flock -w "$wait" 9; then
+    if cmp -s "$sending" "$note" 9>&-; then
+      rm -f "$note" 9>&-
+    else
+      log "$(basename "$note"): replaced while it was being sent; the newer note stays"
+    fi
+    flock -u 9
+  else
+    log "$(basename "$note"): delivered, but the lock is held past ${wait}s; it stays"
+  fi
+  exec 9>&-
+  return 0
+}
+
+mapfile -t names < <(
+  find "$dir/notes" -maxdepth 1 -type f -name '*.json' -printf '%T@ %f\n' |
+    LC_ALL=C sort -k1,1n -k2,2 |
+    cut -d' ' -f2-
+)
+
+sent=0
+for name in "${names[@]}"; do
+  left=$((deadline - SECONDS))
+  if ((left <= 0)); then
+    log "the pass limit of ${deadline}s has passed; the rest stay"
+    break
+  fi
+  note=$dir/notes/$name
+  # POST a private copy: the file can be replaced at any moment, and what it
+  # is compared with afterwards has to be exactly what was sent.
+  if ! cp -f "$note" "$sending"; then
+    log "$name: cannot read it; skipped"
+    continue
+  fi
+
+  bound=$op_timeout
+  if ((left < bound)); then bound=$left; fi
+  # To a file, not $(...): nothing a child leaves behind can hold a pipe open.
+  timeout -k "$kill_after" "$bound" curl -sS -o /dev/null -w '%{http_code}' \
+    --connect-timeout 5 --max-time "$op_timeout" \
+    -X POST -H 'Content-Type: application/json' \
+    --data-binary "@$sending" "$url" >"$answer" </dev/null && rc=0 || rc=$?
+  if ((rc != 0)); then
+    log "$name: curl exit $rc; it and the rest stay for the next pass"
+    break
+  fi
+  code=$(<"$answer")
+  case $code in
+  204)
+    remove_if_unchanged "$note"
+    sent=$((sent + 1))
+    ;;
+  400 | 403 | 413 | 422)
+    log "$name: refused with $code; it stays, and the pass goes on"
+    ;;
+  *)
+    log "$name: answered ${code:-nothing}; it and the rest stay for the next pass"
+    break
+    ;;
+  esac
+done
+
+log "delivered $sent of ${#names[@]}"
+exit 0

@@ -1,0 +1,13 @@
+[Unit]
+Description=Data safety: post queued notes to the fleet console
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/local/bin/data-safety-send
+Environment=DATA_SAFETY_DIR=%h/.local/state/data-safety
+# vesper's tailnet address: enki's enki.fleet.notesUrl. A wrong one reads
+# "no note for N" on the console, loudly.
+Environment=DATA_SAFETY_URL=http://100.64.0.6:4470/notes
+Environment=DATA_SAFETY_OP_TIMEOUT=10 DATA_SAFETY_KILL_AFTER=5 DATA_SAFETY_DEADLINE=120
+TimeoutStartSec=30min
+Restart=no

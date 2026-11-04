@@ -50,6 +50,54 @@
     - { backend: b2,   operation: maintenance }
     - { backend: b2,   operation: check }
 
+- name: Install data-safety's tools
+  community.general.pacman:
+    name:
+      - curl
+      - jq
+    state: present
+
+- name: Install data-safety scripts
+  ansible.builtin.copy:
+    src: "data-safety/{{ item }}"
+    dest: /usr/local/bin/
+    mode: "0755"
+  loop:
+    - data-safety-note
+    - data-safety-send
+    - data-safety-spool
+
+- name: Create data-safety's share directory
+  ansible.builtin.file:
+    path: /usr/local/share/data-safety
+    state: directory
+    mode: "0755"
+
+- name: Install data-safety's expected paths
+  ansible.builtin.copy:
+    src: data-safety/expected-paths
+    dest: /usr/local/share/data-safety/expected-paths
+    mode: "0644"
+
+- name: Install data-safety systemd units
+  ansible.builtin.copy:
+    src: data-safety/systemd/
+    dest: /etc/systemd/user/
+    mode: "0644"
+  notify: Reload user systemd config
+
+- name: Enable data-safety timers
+  ansible.builtin.systemd:
+    name: "{{ item | basename }}"
+    enabled: true
+    scope: user
+  become: true
+  become_user: "{{ user.name }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ user.uid }}"
+  with_fileglob:
+    - "{{ role_path }}/files/data-safety/systemd/*.timer"
+
 - name: Include nmtrust unit tasks
   ansible.builtin.include_tasks: roles/nmtrust/tasks/unit.yml
   vars:
