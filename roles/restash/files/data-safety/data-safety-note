@@ -14,6 +14,10 @@
 # It sources no config, so a changed restash.conf reads `empty`, loudly, until the
 # list and expected-paths follow. Nothing hooks restash-backup@.
 #
+# A failure after `cat config` keeps the repository's id in its note, so a check
+# of the same repository still counts. Only a failed `cat config` leaves repo_id
+# null, since then nobody knows which repository this is.
+#
 # Every operation is bounded, and it exits 0 whatever happened, unless it cannot
 # start at all.
 #
@@ -155,37 +159,37 @@ restash_copy() { # <copy> <repo>
     return 0
   fi
   if ((SECONDS >= deadline)); then
-    write_note "$copy" query-failed timeout
+    write_note "$copy" query-failed timeout "$repo_id"
     return 0
   fi
   bounded "$work/snapshots" "$work/snapshots.err" restash "$repo" run snapshots --json --no-lock --no-cache --host "$host"
   if timed_out; then
-    write_note "$copy" query-failed timeout
+    write_note "$copy" query-failed timeout "$repo_id"
     return 0
   fi
   case $op_rc in
     0) ;;
     10)
-      write_note "$copy" query-failed repo-missing
+      write_note "$copy" query-failed repo-missing "$repo_id"
       return 0
       ;;
     11)
-      write_note "$copy" query-failed repo-locked
+      write_note "$copy" query-failed repo-locked "$repo_id"
       return 0
       ;;
     12)
-      write_note "$copy" query-failed bad-password
+      write_note "$copy" query-failed bad-password "$repo_id"
       return 0
       ;;
     *)
-      write_note "$copy" query-failed restic-failed
+      write_note "$copy" query-failed restic-failed "$repo_id"
       return 0
       ;;
   esac
   timeout -k 1 30 jq -es --argjson expected "$expected" "$select_snapshot" "$work/snapshots" >"$work/selected" 2>"$work/selected.err" && rc=0 || rc=$?
   if ((rc != 0)); then
     log "$copy: unexpected output from snapshots: $(head -c 200 "$work/selected.err")"
-    write_note "$copy" query-failed bad-output
+    write_note "$copy" query-failed bad-output "$repo_id"
     return 0
   fi
   if [[ $(jq -r '.found' "$work/selected") != true ]]; then

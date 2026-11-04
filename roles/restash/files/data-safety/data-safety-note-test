@@ -39,6 +39,7 @@ case "\$2 \$3 \$4" in
 "run snapshots --json") sub=snapshots ;;
 *) echo "unexpected: \$*" >&2; exit 99 ;;
 esac
+if [[ -e \$STUB/\$repo.\$sub.slow ]]; then sleep 2; fi
 if [[ -e \$STUB/\$repo.\$sub.hang ]]; then trap '' TERM; exec sleep 1000; fi
 if [[ -e \$STUB/\$repo.\$sub.out ]]; then cat "\$STUB/\$repo.\$sub.out"; fi
 exit "\$(cat "\$STUB/\$repo.\$sub.rc" 2>/dev/null || echo 0)"
@@ -69,11 +70,12 @@ new_case() {
   touch -d @1793700000 "$C/marker"
   marker=$C/marker
   op=30
+  deadline=600
 }
 run() {
   local t0=$SECONDS
   env PATH="$W/stubs:$W/bins:$PATH" DATA_SAFETY_DIR="$C/spool" DATA_SAFETY_EXPECTED="$W/expected" DATA_SAFETY_MARKER="$marker" \
-    DATA_SAFETY_OP_TIMEOUT="$op" DATA_SAFETY_KILL_AFTER=1 DATA_SAFETY_LOCK_WAIT=2 \
+    DATA_SAFETY_OP_TIMEOUT="$op" DATA_SAFETY_KILL_AFTER=1 DATA_SAFETY_LOCK_WAIT=2 DATA_SAFETY_DEADLINE="$deadline" \
     data-safety-note >>"$C/log" 2>&1
   rc=$?
   elapsed=$((SECONDS - t0))
@@ -115,18 +117,30 @@ new_case "restash exit 12 on the listing, and on the config"
 echo 12 >"$C/sftp.snapshots.rc"
 echo 12 >"$C/b2.config.rc"
 run
-note obsidian-restash-sftp '.result == "query-failed" and .error_code == "bad-password" and .repo_id == null'
-note obsidian-restash-b2 '.result == "query-failed" and .error_code == "repo-id-failed"'
+note obsidian-restash-sftp ".result == \"query-failed\" and .error_code == \"bad-password\" and .repo_id == \"$R\""
+note obsidian-restash-b2 '.result == "query-failed" and .error_code == "repo-id-failed" and .repo_id == null'
 if grep -q '^b2 run snapshots' "$C/calls"; then fail "snapshots called after the config failed"; fi
 
 new_case "restash hang"
 touch "$C/sftp.config.hang" "$C/b2.snapshots.hang"
 op=2
 run
-note obsidian-restash-sftp '.result == "query-failed" and .error_code == "timeout"'
-note obsidian-restash-b2 '.result == "query-failed" and .error_code == "timeout"'
+note obsidian-restash-sftp '.result == "query-failed" and .error_code == "timeout" and .repo_id == null'
+note obsidian-restash-b2 ".result == \"query-failed\" and .error_code == \"timeout\" and .repo_id == \"$R\""
 ((elapsed <= 10)) || fail "took ${elapsed}s"
 note obsidian-usb-darkstar '.result == "ok"'
+
+new_case "the listing prints something else: the id is kept"
+echo 'Fatal: oops' >"$C/sftp.snapshots.out"
+run
+note obsidian-restash-sftp ".result == \"query-failed\" and .error_code == \"bad-output\" and .repo_id == \"$R\""
+
+new_case "the deadline falls between the two calls, then before the next copy's first"
+touch "$C/sftp.config.slow"
+deadline=1
+run
+note obsidian-restash-sftp ".error_code == \"timeout\" and .repo_id == \"$R\""
+note obsidian-restash-b2 '.error_code == "timeout" and .repo_id == null'
 
 new_case "marker present"
 run

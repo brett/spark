@@ -4,8 +4,9 @@
 #
 # One short lock covers replacing a spool file, and the sender holds the same
 # lock while it compares and removes a file after a 204, so a newer note cannot
-# be deleted (spec section 3). A note read in full before the lock, so a slow
-# writer holds nothing. A waiter gives up after DATA_SAFETY_LOCK_WAIT seconds.
+# be deleted (spec section 3). The note is read in full before the lock is taken,
+# so a slow writer holds nothing. A waiter gives up after DATA_SAFETY_LOCK_WAIT
+# seconds.
 #
 # Exit 0 when the note is in place, 1 otherwise, with the reason on stderr.
 #
