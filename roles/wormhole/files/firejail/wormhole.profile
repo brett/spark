@@ -2,4 +2,4 @@ include /etc/firejail/default.profile
 include /etc/firejail/disable-devel.inc
 
 private-dev
-private-etc firejail
+private-etc firejail,@tls-ca
