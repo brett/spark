@@ -1,7 +1,0 @@
----
-- name: Install unclutter
-  community.general.pacman:
-    name: unclutter
-    state: present
-  tags:
-    - unclutter

@@ -42,9 +42,11 @@ Store your EFI and crypt devices in environment variables.
     $ export DEVEFI="$DISK"2
     $ export DEVCRYPT="$DISK"3
 
-Create and mount the encrypted root filesystem.
+Create and mount the encrypted root filesystem. GRUB (2.14 or later) unlocks
+Argon2id on one core with all its memory in one block, so use one thread and
+256 MiB.
 
-    $ cryptsetup luksFormat --type luks2 --pbkdf pbkdf2 $DEVCRYPT
+    $ cryptsetup luksFormat --type luks2 --pbkdf argon2id --pbkdf-parallel 1 --pbkdf-memory 262144 $DEVCRYPT
     $ cryptsetup luksOpen $DEVCRYPT lvm
     $ pvcreate /dev/mapper/lvm
     $ vgcreate arch /dev/mapper/lvm
@@ -69,7 +71,7 @@ Optionally edit the mirror list.
 
 Install the base system.
 
-    $ pacstrap -i /mnt base base-devel linux linux-firmware lvm2 dhcpcd net-tools wireless_tools dialog wpa_supplicant efibootmgr vi git grub ansible
+    $ pacstrap -i /mnt base base-devel linux linux-firmware lvm2 networkmanager efibootmgr vi git grub ansible
 
 Generate and verify fstab.
 
@@ -89,26 +91,27 @@ Change root into the base install and perform base configuration tasks.
     $ ln -fs /usr/share/zoneinfo/America/Los_Angeles /etc/localtime
     $ hwclock --systohc --utc
     $ echo mymachine > /etc/hostname
-    $ systemctl enable dhcpcd.service
+    $ systemctl enable NetworkManager.service
     $ passwd
 
-Set your mkinitcpio encrypt/lvm2 hooks.
+Add a keyfile for the initramfs, so the passphrase is only entered once, in GRUB. The initramfs uses `/etc/cryptsetup-keys.d/lvm.key` for the `lvm` volume automatically.
 
-    $ sed -i 's/^HOOKS=.*/HOOKS=(base udev autodetect microcode modconf kms keyboard keymap consolefont block encrypt lvm2 resume filesystems fsck)/' /etc/mkinitcpio.conf
+    $ dd bs=512 count=4 if=/dev/random iflag=fullblock | install -D -m 0600 /dev/stdin /etc/cryptsetup-keys.d/lvm.key
+    $ cryptsetup luksAddKey $DEVCRYPT /etc/cryptsetup-keys.d/lvm.key
 
-Add a keyfile to decrypt the root volume and properly set the hooks.
+Configure the systemd-based initramfs for encryption and LVM in a drop-in.
 
-    $ dd bs=512 count=8 if=/dev/urandom of=/crypto_keyfile.bin
-    $ cryptsetup luksAddKey $DEVCRYPT /crypto_keyfile.bin
-    $ chmod 000 /crypto_keyfile.bin
-    $ sed -i 's/^FILES=.*/FILES=(\/crypto_keyfile.bin)/' /etc/mkinitcpio.conf
-    $ mkinitcpio -p linux
+    $ cat > /etc/mkinitcpio.conf.d/encryption.conf << 'EOF'
+    FILES=(/etc/cryptsetup-keys.d/lvm.key)
+    HOOKS=(base systemd autodetect microcode modconf kms keyboard sd-vconsole block sd-encrypt lvm2 filesystems fsck)
+    EOF
+    $ mkinitcpio -P
 
 Configure GRUB.
 
     $ echo GRUB_ENABLE_CRYPTODISK=y >> /etc/default/grub
-    $ ROOTUUID=$(blkid $DEVCRYPT | awk '{print $2}' | cut -d '"' -f2)
-    $ sed -i "s/^GRUB_CMDLINE_LINUX=.*/GRUB_CMDLINE_LINUX=\"cryptdevice=UUID="$ROOTUUID":lvm:allow-discards root=\/dev\/mapper\/arch-root resume=\/dev\/mapper\/arch-swap\"/" /etc/default/grub
+    $ ROOTUUID=$(blkid -s UUID -o value $DEVCRYPT)
+    $ sed -i "s/^GRUB_CMDLINE_LINUX=.*/GRUB_CMDLINE_LINUX=\"rd.luks.name=$ROOTUUID=lvm rd.luks.options=discard root=\/dev\/mapper\/arch-root resume=\/dev\/mapper\/arch-swap\"/" /etc/default/grub
     $ grub-install --target=x86_64-efi --efi-directory=/efi --bootloader-id=GRUB --recheck --removable
     $ grub-install --target=i386-pc --recheck $DISK
     $ grub-mkconfig -o /boot/grub/grub.cfg
@@ -120,7 +123,7 @@ Cleanup and reboot!
     $ umount -R /mnt
     $ reboot
 
-Run ansible!
+Connect to a network with `nmtui`, then run ansible!
 
 
 [1]: https://www.archlinux.org/

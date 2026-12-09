@@ -1,7 +1,0 @@
----
-- name: Install sxhkd
-  community.general.pacman:
-    name: sxhkd
-    state: present
-  tags:
-    - sxhkd

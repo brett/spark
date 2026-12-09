@@ -7,7 +7,7 @@
 #
 ###############################################################################
 
-IMG_VIEWER="feh -x --title qcode -"
+IMG_VIEWER="imv -w qcode -b ffffff -u nearest_neighbour"
 
 read -t 0 stdin
 
@@ -16,7 +16,7 @@ if [ -n "$stdin" ]; then
 elif [ -n "$1" ]; then
     source="$1"
 else
-    source=$(xclip -o -selection clipboard)
+    source=$(clip -o)
 fi
 
 echo "$source" | qrencode --size=10 -o - | $IMG_VIEWER -

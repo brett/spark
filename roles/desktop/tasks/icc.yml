@@ -1,0 +1,35 @@
+---
+# Framework color profiles from Notebookcheck:
+#   https://www.notebookcheck.net/Framework-Laptop-13-5-Core-Ultra-7-review-New-2-8K-120-Hz-display-with-Arc-8-graphics.874187.0.html
+#   https://www.notebookcheck.net/Framework-Laptop-13-Pro-review-The-king-of-repairability-is-back.1351246.0.html#c16706728
+- name: Push ICC color profiles
+  ansible.builtin.copy:
+    src: icc/
+    dest: /usr/local/share/color/icc/
+    mode: "0644"
+  tags:
+    - icc
+
+- name: Identify internal panel
+  ansible.builtin.script: panel-id.py
+  args:
+    executable: python3
+  register: desktop_panel
+  changed_when: false
+  check_mode: false
+  tags:
+    - icc
+
+- name: Check for panel ICC color profile
+  ansible.builtin.stat:
+    path: "/usr/local/share/color/icc/{{ desktop_panel.stdout | trim }}.icm"
+  register: desktop_icc
+  tags:
+    - icc
+
+# Empty when the panel has no profile.
+- name: Set panel ICC color profile
+  ansible.builtin.set_fact:
+    desktop_icc_profile: "{{ desktop_icc.stat.path if desktop_panel.stdout | trim and desktop_icc.stat.exists else '' }}"
+  tags:
+    - icc
