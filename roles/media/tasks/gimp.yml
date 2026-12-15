@@ -1,25 +1,19 @@
 ---
-- name: Install poppler-glib
-  community.general.pacman:
-    name: poppler-glib
-    state: present
-  tags:
-    - gimp
-
-- name: Install GIMP
+- name: Install poppler-glib, GIMP
   community.general.pacman:
     name:
+      - poppler-glib
       - gimp
       - gimp-plugin-gmic
-    state: present
   tags:
     - gimp
 
 - name: Jail GIMP
-  ansible.builtin.file:
-    src: /usr/bin/firejail
-    dest: /usr/local/bin/gimp
-    state: link
+  ansible.builtin.import_tasks: roles/firejail/tasks/jail.yml
+  vars:
+    firejail_bins:
+      - gimp
+    firejail_desktop: gimp.desktop
   tags:
     - gimp
     - firejail

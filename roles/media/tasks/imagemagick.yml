@@ -7,6 +7,14 @@
       - librsvg
       - openjpeg2
       - imagemagick
-    state: present
   tags:
     - imagemagick
+
+- name: Jail ImageMagick display
+  ansible.builtin.import_tasks: roles/firejail/tasks/jail.yml
+  vars:
+    firejail_bins:
+      - display
+  tags:
+    - imagemagick
+    - firejail

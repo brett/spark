@@ -13,6 +13,7 @@
     group: "{{ user.group }}"
     password: "{{ user_password | password_hash('sha512') }}"
     shell: "{{ user.shell }}"
+    home: "{{ user.home }}"
     update_password: on_create
     uid: "{{ user.uid }}"
     groups: uucp
@@ -22,7 +23,7 @@
 
 - name: Create user log dir
   ansible.builtin.file:
-    path: /home/{{ user.name }}/{{ user.log.dir }}
+    path: "{{ user.home }}/{{ user.log.dir }}"
     state: directory
     owner: "{{ user.name }}"
     group: "{{ user.group }}"
@@ -34,7 +35,6 @@
 - name: Install logrotate
   community.general.pacman:
     name: logrotate
-    state: present
 
 - name: Push logrotate config for user logs
   ansible.builtin.template:
@@ -55,10 +55,27 @@
   tags:
     - user
 
+- name: Enable lingering for user
+  ansible.builtin.command: loginctl enable-linger {{ user.name }}
+  args:
+    creates: /var/lib/systemd/linger/{{ user.name }}
+  when: user.linger | default(false)
+  tags:
+    - user
+
+- name: Disable lingering for user
+  ansible.builtin.command: loginctl disable-linger {{ user.name }}
+  args:
+    removes: /var/lib/systemd/linger/{{ user.name }}
+  when: not (user.linger | default(false))
+  tags:
+    - user
+
+# The playbook's post_tasks stop it again, after every handler has run.
 - name: Start user systemd instance
-  ansible.builtin.service:
-    name: "user@{{ user.uid }}"
+  ansible.builtin.systemd_service:
+    name: "user@{{ user.uid }}.service"
     state: started
-  notify: Stop systemd per-user instance
+  register: base_user_instance
   tags:
     - user

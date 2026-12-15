@@ -1,5 +1,5 @@
 ---
 - name: Restart udevmon
-  ansible.builtin.service:
-    name: udevmon.service
-    state: restarted
+  ansible.builtin.include_tasks: roles/systemd/tasks/restart.yml
+  vars:
+    systemd_unit: udevmon.service

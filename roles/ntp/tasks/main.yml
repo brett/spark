@@ -2,7 +2,6 @@
 - name: Install chrony
   community.general.pacman:
     name: chrony
-    state: present
 
 - name: Push chrony configuration file
   ansible.builtin.copy:
@@ -13,10 +12,11 @@
     - Restart chrony
 
 - name: Enable and start chrony
-  ansible.builtin.service:
-    name: chronyd.service
-    enabled: true
-    state: started
+  ansible.builtin.import_tasks: roles/systemd/tasks/unit.yml
+  vars:
+    systemd_unit: chronyd.service
+    systemd_unit_enabled: true
+    systemd_unit_state: started
 
 - name: Push chrony NetworkManager dispatcher
   ansible.builtin.copy:

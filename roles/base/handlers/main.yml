@@ -1,10 +1,5 @@
 ---
-- name: Restart paccache
-  ansible.builtin.service:
-    name: paccache.timer
-    state: restarted
-
-- name: Stop systemd per-user instance
-  ansible.builtin.service:
-    name: "user@{{ user.uid }}"
-    state: stopped
+- name: Restart journald
+  ansible.builtin.include_tasks: roles/systemd/tasks/restart.yml
+  vars:
+    systemd_unit: systemd-journald.service

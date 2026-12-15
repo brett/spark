@@ -1,14 +1,17 @@
 ---
-- name: Install udisks2
+- name: Install udisks2, udiskie
   community.general.pacman:
-    name: udisks2
-    state: present
+    name:
+      - udisks2
+      - udiskie
+      - libappindicator
 
 - name: Configure auto mount
   ansible.builtin.template:
     src: 10-udisks.rules.j2
     dest: /etc/udev/rules.d/10-udisks.rules
     mode: "0644"
+    validate: udevadm verify %s
 
 - name: Verify /media exists
   ansible.builtin.file:
@@ -21,18 +24,10 @@
     src: 99-udisks2.rules.j2
     dest: /etc/udev/rules.d/99-udisks2.rules
     mode: "0644"
-
-- name: Install udiskie
-  community.general.pacman:
-    name:
-      - udiskie
-      - libappindicator-gtk3
-    state: present
+    validate: udevadm verify %s
 
 - name: Run udiskie in graphical sessions
-  ansible.builtin.import_role:
-    name: session
-    tasks_from: unit
+  ansible.builtin.import_tasks: roles/session/tasks/unit.yml
   vars:
     session_unit_name: udiskie
     session_unit_description: Removable disk automounter

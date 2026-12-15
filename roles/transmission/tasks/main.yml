@@ -2,12 +2,11 @@
 - name: Install transmission
   community.general.pacman:
     name: transmission-gtk
-    state: present
 
 - name: Jail transmission
-  ansible.builtin.file:
-    src: /usr/bin/firejail
-    dest: /usr/local/bin/transmission-gtk
-    state: link
+  ansible.builtin.import_tasks: roles/firejail/tasks/jail.yml
+  vars:
+    firejail_bins:
+      - transmission-gtk
   tags:
     - firejail

@@ -2,6 +2,14 @@
 - name: Install gThumb
   community.general.pacman:
     name: gthumb
-    state: present
   tags:
     - gthumb
+
+- name: Jail gThumb
+  ansible.builtin.import_tasks: roles/firejail/tasks/jail.yml
+  vars:
+    firejail_bins:
+      - gthumb
+  tags:
+    - gthumb
+    - firejail

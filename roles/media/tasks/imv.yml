@@ -2,6 +2,29 @@
 - name: Install imv
   community.general.pacman:
     name: imv
-    state: present
+  tags:
+    - imv
+
+- name: Jail imv
+  ansible.builtin.import_tasks: roles/firejail/tasks/jail.yml
+  vars:
+    firejail_bins:
+      - imv
+  tags:
+    - imv
+    - firejail
+
+- name: Set imv as default image viewer
+  ansible.builtin.import_tasks: roles/desktop/tasks/default_app.yml
+  vars:
+    default_app: imv.desktop
+    default_app_types:
+      - image/bmp
+      - image/gif
+      - image/jpeg
+      - image/png
+      - image/svg+xml
+      - image/tiff
+      - image/webp
   tags:
     - imv

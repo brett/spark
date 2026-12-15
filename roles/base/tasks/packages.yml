@@ -2,7 +2,6 @@
 - name: Install universal base packages
   community.general.pacman:
     name: "{{ base_packages }}"
-    state: present
   tags:
     - packages
 
@@ -14,11 +13,37 @@
   tags:
     - packages
 
-- name: Use all cores when compressing packages
-  ansible.builtin.lineinfile:
-    dest: /etc/makepkg.conf
-    regexp: "^COMPRESSXZ"
-    line: "COMPRESSXZ=(xz -c -z - --threads=0)"
+- name: Speed up local package builds
+  ansible.builtin.copy:
+    src: makepkg-local.conf
+    dest: /etc/makepkg.conf.d/local.conf
+    mode: "0644"
+  tags:
+    - aur
+    - packages
+
+- name: Create yay config directory
+  ansible.builtin.file:
+    path: ~/.config/yay
+    state: directory
+    mode: "0755"
+  become: true
+  become_user: "{{ aur.user }}"
+  tags:
+    - aur
+    - packages
+
+- name: Clean yay build directories after installing
+  ansible.builtin.copy:
+    content: |
+      {"cleanAfter": true}
+    dest: ~/.config/yay/config.json
+    mode: "0644"
+  become: true
+  become_user: "{{ aur.user }}"
+  tags:
+    - aur
+    - packages
 
 - name: Install AUR base packages
   kewlfft.aur.aur:
@@ -29,31 +54,40 @@
     - aur
     - packages
 
-- name: Push pacman cache cleanup service
+- name: Create pacman cache cleanup service drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/paccache.service.d
+    state: directory
+    mode: "0755"
+  tags:
+    - packages
+
+- name: Remove all cached versions of uninstalled packages
   ansible.builtin.copy:
-    src: paccache.service
-    dest: /etc/systemd/system/paccache.service
+    src: paccache-uninstalled.conf
+    dest: /etc/systemd/system/paccache.service.d/uninstalled.conf
     mode: "0644"
   notify:
     - Reload systemd config
   tags:
     - packages
 
-- name: Push pacman cache cleanup timer
-  ansible.builtin.copy:
-    src: paccache.timer
-    dest: /etc/systemd/system/paccache.timer
+- name: Remove older builds of AUR packages
+  ansible.builtin.template:
+    src: paccache-aur.conf.j2
+    dest: /etc/systemd/system/paccache.service.d/aur.conf
     mode: "0644"
   notify:
     - Reload systemd config
-    - Restart paccache
   tags:
+    - aur
     - packages
 
 - name: Enable and start pacman cache cleanup timer
-  ansible.builtin.service:
-    name: paccache.timer
-    enabled: true
-    state: started
+  ansible.builtin.import_tasks: roles/systemd/tasks/unit.yml
+  vars:
+    systemd_unit: paccache.timer
+    systemd_unit_enabled: true
+    systemd_unit_state: started
   tags:
     - packages

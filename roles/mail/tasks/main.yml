@@ -1,47 +1,16 @@
 ---
-- name: Install neomutt
+- name: Install neomutt, urlscan, notmuch
   community.general.pacman:
-    name: neomutt
-    state: present
+    name:
+      - neomutt
+      - urlscan
+      - notmuch
 
 - name: Make neomutt available as mutt
   ansible.builtin.file:
     src: /usr/bin/neomutt
     dest: /usr/local/bin/mutt
     state: link
-
-- name: Verify mutt firejail local profile exists
-  ansible.builtin.copy:
-    content: ""
-    dest: /etc/firejail/mutt.local
-    force: false
-    mode: "0644"
-  tags:
-    - firejail
-
-- name: Whitelist mutt related files
-  ansible.builtin.blockinfile:
-    dest: /etc/firejail/mutt.local
-    block: |
-      noblacklist ~/.config/vdirsyncer
-      noblacklist ~/.config/pimsync
-      noblacklist ~/.vdirsyncer
-      noblacklist ~/.calendars
-      noblacklist ~/.contacts
-      noblacklist ~/.mbsyncrc
-      noblacklist ~/.offlineimap
-      noblacklist ~/.offlineimaprc
-  tags:
-    - firejail
-
-- name: Install urlscan
-  community.general.pacman:
-    name: urlscan
-
-- name: Install notmuch
-  community.general.pacman:
-    name: notmuch
-    state: present
 
 - name: Install mutt-ics
   kewlfft.aur.aur:
@@ -69,25 +38,19 @@
     dest: /usr/local/share/applications/mutt.desktop
     mode: "0644"
 
-- name: Verify mimeapps.list exists
-  ansible.builtin.copy:
-    content: ""
-    dest: /etc/xdg/mimeapps.list
-    force: false
-    mode: "0644"
-
 - name: Set mutt as default application for mailto links
-  ansible.builtin.lineinfile:
-    dest: /etc/xdg/mimeapps.list
-    regexp: "^x-scheme-handler/mailto="
-    line: "x-scheme-handler/mailto=mutt.desktop"
+  ansible.builtin.import_tasks: roles/desktop/tasks/default_app.yml
+  vars:
+    default_app: mutt.desktop
+    default_app_types:
+      - x-scheme-handler/mailto
 
-- name: Include msmtp tasks
-  ansible.builtin.include_tasks: msmtp.yml
-- name: Include isync tasks
-  ansible.builtin.include_tasks: isync.yml
-# - ansible.builtin.include_tasks: offlineimap.yml
-- name: Include mailsync tasks
-  ansible.builtin.include_tasks: mailsync.yml
-- name: Include oauth2 tasks
-  ansible.builtin.include_tasks: oauth2.yml
+- name: Import msmtp tasks
+  ansible.builtin.import_tasks: msmtp.yml
+- name: Import isync tasks
+  ansible.builtin.import_tasks: isync.yml
+# - ansible.builtin.import_tasks: offlineimap.yml
+- name: Import mailsync tasks
+  ansible.builtin.import_tasks: mailsync.yml
+- name: Import oauth2 tasks
+  ansible.builtin.import_tasks: oauth2.yml

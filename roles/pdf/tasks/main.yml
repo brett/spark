@@ -2,34 +2,16 @@
 - name: Install Okular
   community.general.pacman:
     name: okular
-    state: present
   tags:
     - okular
 
 - name: Jail Okular
-  ansible.builtin.file:
-    src: /usr/bin/firejail
-    dest: /usr/local/bin/okular
-    state: link
-  tags:
-    - okular
-    - firejail
-
-- name: Verify Okular firejail local profile exists
-  ansible.builtin.copy:
-    content: ""
-    dest: /etc/firejail/okular.local
-    force: false
-    mode: "0644"
-  tags:
-    - okular
-    - firejail
-
-- name: Restrict Okular network access
-  ansible.builtin.lineinfile:
-    dest: /etc/firejail/okular.local
-    regexp: "^net"
-    line: "net none"
+  ansible.builtin.import_tasks: roles/firejail/tasks/jail.yml
+  vars:
+    firejail_bins:
+      - okular
+    firejail_local: |
+      net none
   tags:
     - okular
     - firejail
@@ -40,24 +22,45 @@
       - zathura-cb
       - zathura-pdf-mupdf
       - zathura-ps
-    state: present
   tags:
     - zathura
 
 - name: Set Zathura as default PDF viewer
-  ansible.builtin.lineinfile:
-    dest: /etc/xdg/mimeapps.list
-    regexp: "^application/pdf"
-    state: present
-    line: "application/pdf=org.pwmt.zathura-pdf-mupdf.desktop"
+  ansible.builtin.import_tasks: roles/desktop/tasks/default_app.yml
+  vars:
+    default_app: org.pwmt.zathura-pdf-mupdf.desktop
+    default_app_types:
+      - application/pdf
+      - application/epub+zip
+  tags:
+    - zathura
+
+- name: Set Zathura as default PostScript viewer
+  ansible.builtin.import_tasks: roles/desktop/tasks/default_app.yml
+  vars:
+    default_app: org.pwmt.zathura-ps.desktop
+    default_app_types:
+      - application/postscript
+  tags:
+    - zathura
+
+- name: Set Zathura as default comic book viewer
+  ansible.builtin.import_tasks: roles/desktop/tasks/default_app.yml
+  vars:
+    default_app: org.pwmt.zathura-cb.desktop
+    default_app_types:
+      - application/vnd.comicbook+zip
+      - application/vnd.comicbook-rar
+      - application/x-cbz
+      - application/x-cbr
   tags:
     - zathura
 
 - name: Jail Zathura
-  ansible.builtin.file:
-    src: /usr/bin/firejail
-    dest: /usr/local/bin/zathura
-    state: link
+  ansible.builtin.import_tasks: roles/firejail/tasks/jail.yml
+  vars:
+    firejail_bins:
+      - zathura
   tags:
     - zathura
     - firejail
@@ -65,7 +68,6 @@
 - name: Install pdfgrep
   community.general.pacman:
     name: pdfgrep
-    state: present
   tags:
     - pdfgrep
 
@@ -83,6 +85,5 @@
 - name: Install tesseract-data-eng
   community.general.pacman:
     name: tesseract-data-eng
-    state: present
   tags:
     - ocrmypdf

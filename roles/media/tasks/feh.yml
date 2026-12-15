@@ -2,15 +2,14 @@
 - name: Install feh
   community.general.pacman:
     name: feh
-    state: present
   tags:
     - feh
 
 - name: Jail feh
-  ansible.builtin.file:
-    src: /usr/bin/firejail
-    dest: /usr/local/bin/feh
-    state: link
+  ansible.builtin.import_tasks: roles/firejail/tasks/jail.yml
+  vars:
+    firejail_bins:
+      - feh
   tags:
     - feh
     - firejail

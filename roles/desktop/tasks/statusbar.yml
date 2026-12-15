@@ -1,0 +1,4 @@
+---
+- name: Install i3status-rust
+  community.general.pacman:
+    name: i3status-rust

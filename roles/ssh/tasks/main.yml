@@ -1,8 +1,11 @@
 ---
-- name: Install OpenSSH
+- name: Install OpenSSH, sshfs, autossh, Mosh
   community.general.pacman:
-    name: openssh
-    state: present
+    name:
+      - openssh
+      - sshfs
+      - autossh
+      - mosh
 
 - name: Make sshd drop-in directory
   ansible.builtin.file:
@@ -19,28 +22,20 @@
     - Restart sshd
 
 - name: Enable and start OpenSSH
-  ansible.builtin.service:
-    name: sshd.service
-    enabled: true
-    state: started
+  ansible.builtin.import_tasks: roles/systemd/tasks/unit.yml
+  vars:
+    systemd_unit: sshd.service
+    systemd_unit_enabled: true
+    systemd_unit_state: started
   when: ssh.enable_sshd is defined and ssh.enable_sshd
 
 - name: Disable and stop OpenSSH
-  ansible.builtin.service:
-    name: sshd.service
-    enabled: false
-    state: stopped
+  ansible.builtin.import_tasks: roles/systemd/tasks/unit.yml
+  vars:
+    systemd_unit: sshd.service
+    systemd_unit_enabled: false
+    systemd_unit_state: stopped
   when: ssh.enable_sshd is defined and not ssh.enable_sshd
-
-- name: Install sshfs
-  community.general.pacman:
-    name: sshfs
-    state: present
-
-- name: Install autossh
-  community.general.pacman:
-    name: autossh
-    state: present
 
 - name: Copy fuse configuration file
   ansible.builtin.copy:
@@ -50,7 +45,7 @@
 
 - name: Make directory for user SSH key
   ansible.builtin.file:
-    path: /home/{{ user.name }}/.ssh
+    path: "{{ user.home }}/.ssh"
     state: directory
     owner: "{{ user.name }}"
     group: "{{ user.group }}"
@@ -59,13 +54,8 @@
 - name: Install user SSH key
   ansible.builtin.copy:
     src: "{{ ssh.user_key }}"
-    dest: /home/{{ user.name }}/.ssh/id_rsa
+    dest: "{{ user.home }}/.ssh/id_rsa"
     mode: "0600"
     owner: "{{ user.name }}"
     ansible.builtin.group: "{{ user.group }}"
   when: ssh.user_key is defined
-
-- name: Install Mosh
-  community.general.pacman:
-    name: mosh
-    state: present

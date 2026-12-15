@@ -5,8 +5,8 @@
       - networkmanager
       - networkmanager-openvpn
       - network-manager-applet
+      - networkmanager-dmenu
       - gnome-keyring
-    state: present
 
 - name: Push connectivity check config
   ansible.builtin.template:
@@ -34,21 +34,20 @@
   when: network.wifi_wired_exclusive is defined and network.wifi_wired_exclusive
 
 - name: Enable and start NetworkManager
-  ansible.builtin.service:
-    name: NetworkManager.service
-    enabled: true
-    state: started
+  ansible.builtin.import_tasks: roles/systemd/tasks/unit.yml
+  vars:
+    systemd_unit: NetworkManager.service
+    systemd_unit_enabled: true
+    systemd_unit_state: started
 
-- name: Enable and start NetworkManager dispatcher
-  ansible.builtin.service:
+# NetworkManager starts the dispatcher over D-Bus; it exits when idle.
+- name: Enable NetworkManager dispatcher
+  ansible.builtin.systemd_service:
     name: NetworkManager-dispatcher.service
     enabled: true
-    state: started
 
 - name: Run nm-applet in graphical sessions
-  ansible.builtin.import_role:
-    name: session
-    tasks_from: unit
+  ansible.builtin.import_tasks: roles/session/tasks/unit.yml
   vars:
     session_unit_name: nm-applet
     session_unit_description: NetworkManager applet

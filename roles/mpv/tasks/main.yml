@@ -2,13 +2,12 @@
 - name: Install mpv
   community.general.pacman:
     name: mpv
-    state: present
 
 - name: Jail mpv
-  ansible.builtin.file:
-    src: /usr/bin/firejail
-    dest: /usr/local/bin/mpv
-    state: link
+  ansible.builtin.import_tasks: roles/firejail/tasks/jail.yml
+  vars:
+    firejail_bins:
+      - mpv
   tags:
     - firejail
 

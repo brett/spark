@@ -15,8 +15,23 @@
     dest: /etc/parcimonie.sh.d/{{ user.name }}.conf
     mode: "0644"
 
-- name: Include nmtrust unit tasks
-  ansible.builtin.include_tasks: roles/nmtrust/tasks/unit.yml
+- name: Create parcimonie.sh user service drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/user/parcimonie.sh.service.d
+    state: directory
+    mode: "0755"
+
+- name: Configure and sandbox parcimonie.sh user service
+  ansible.builtin.copy:
+    src: parcimonie-user.conf
+    dest: /etc/systemd/user/parcimonie.sh.service.d/spark.conf
+    mode: "0644"
+  notify:
+    - Restart parcimonie
+
+- name: Import nmtrust unit tasks
+  ansible.builtin.import_tasks: roles/nmtrust/tasks/unit.yml
   vars:
-    unit: "parcimonie.sh@{{ user.name }}.service"
+    unit: parcimonie.sh.service
     run_on: "{{ tor.run_on }}"
+    user_unit: true

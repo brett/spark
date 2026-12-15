@@ -8,7 +8,6 @@
       - cups-pdf
       - gutenprint
       - hplip
-    state: present
 
 - name: Add a print admin group
   ansible.builtin.group:
@@ -32,8 +31,23 @@
   tags:
     - user
 
+- name: Create CUPS service drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/cups.service.d
+    state: directory
+    mode: "0755"
+
+- name: Sandbox CUPS service
+  ansible.builtin.copy:
+    src: cups-sandbox.conf
+    dest: /etc/systemd/system/cups.service.d/sandbox.conf
+    mode: "0644"
+  notify:
+    - Restart cups
+
 - name: Enable and start CUPS
-  ansible.builtin.service:
-    name: cups.service
-    enabled: true
-    state: started
+  ansible.builtin.import_tasks: roles/systemd/tasks/unit.yml
+  vars:
+    systemd_unit: cups.service
+    systemd_unit_enabled: true
+    systemd_unit_state: started

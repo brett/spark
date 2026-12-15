@@ -1,0 +1,6 @@
+---
+- name: Install cursor theme
+  community.general.pacman:
+    name: capitaine-cursors
+  tags:
+    - cursor

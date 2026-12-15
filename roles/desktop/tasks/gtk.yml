@@ -1,0 +1,6 @@
+---
+- name: Install GTK theme
+  community.general.pacman:
+    name: adw-gtk-theme
+  tags:
+    - gtk

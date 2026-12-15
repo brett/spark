@@ -1,13 +1,9 @@
 ---
-- name: Install dictd
+- name: Install dictd, flex
   community.general.pacman:
-    name: dictd
-    state: present
-
-- name: Install flex
-  community.general.pacman:
-    name: flex
-    state: present
+    name:
+      - dictd
+      - flex
 
 - name: Install GNU Collaborative International Dictionary of English
   kewlfft.aur.aur:
@@ -35,8 +31,23 @@
   tags:
     - aur
 
+- name: Create dictd service drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/dictd.service.d
+    state: directory
+    mode: "0755"
+
+- name: Sandbox dictd service
+  ansible.builtin.copy:
+    src: dictd-harden.conf
+    dest: /etc/systemd/system/dictd.service.d/harden.conf
+    mode: "0644"
+  notify:
+    - Restart dictd
+
 - name: Enable and start dictd
-  ansible.builtin.service:
-    name: dictd.service
-    enabled: true
-    state: started
+  ansible.builtin.import_tasks: roles/systemd/tasks/unit.yml
+  vars:
+    systemd_unit: dictd.service
+    systemd_unit_enabled: true
+    systemd_unit_state: started

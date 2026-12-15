@@ -2,12 +2,13 @@
 - name: Install signal-desktop
   community.general.pacman:
     name: signal-desktop
-    state: present
 
 - name: Jail signal-desktop
-  ansible.builtin.file:
-    src: /usr/bin/firejail
-    dest: /usr/local/bin/signal-desktop
-    state: link
+  ansible.builtin.import_tasks: roles/firejail/tasks/jail.yml
+  vars:
+    firejail_bins:
+      - signal-desktop
+    firejail_local: |
+      include portal-screencast.inc
   tags:
     - firejail

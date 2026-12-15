@@ -1,19 +1,6 @@
 ---
-- name: Install i3
+- name: Install i3, wmfocus
   community.general.pacman:
     name:
       - i3-wm
-      - i3blocks
-      - i3lock
-      - i3status
-    state: present
-
-- name: Install py3status
-  community.general.pacman:
-    name: py3status
-    state: present
-
-- name: Install wmfocus
-  community.general.pacman:
-    name: wmfocus
-    state: present
+      - wmfocus

@@ -2,6 +2,17 @@
 - name: Install Inkscape
   community.general.pacman:
     name: inkscape
-    state: present
   tags:
     - inkscape
+
+- name: Jail Inkscape
+  ansible.builtin.import_tasks: roles/firejail/tasks/jail.yml
+  vars:
+    firejail_bins:
+      - inkscape
+    # Command-line use owns a per-process name, like org.inkscape.Inkscape.p22.
+    firejail_local: |
+      dbus-user.own org.inkscape.Inkscape.*
+  tags:
+    - inkscape
+    - firejail

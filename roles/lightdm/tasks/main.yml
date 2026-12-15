@@ -4,10 +4,9 @@
     name:
       - lightdm
       - lightdm-gtk-greeter
-    state: present
 
 - name: Enable LightDM
-  ansible.builtin.systemd:
+  ansible.builtin.systemd_service:
     name: lightdm.service
     enabled: true
     force: true

@@ -2,6 +2,14 @@
 - name: Install darktable
   community.general.pacman:
     name: darktable
-    state: present
   tags:
     - darktable
+
+- name: Jail darktable
+  ansible.builtin.import_tasks: roles/firejail/tasks/jail.yml
+  vars:
+    firejail_bins:
+      - darktable
+  tags:
+    - darktable
+    - firejail

@@ -2,22 +2,19 @@
 - name: Install magic-wormhole
   community.general.pacman:
     name: magic-wormhole
-    state: present
 
 - name: Jail magic-wormhole
-  ansible.builtin.file:
-    src: /usr/bin/firejail
-    dest: /usr/local/bin/wormhole
-    state: link
+  ansible.builtin.import_tasks: roles/firejail/tasks/jail.yml
+  vars:
+    firejail_bins:
+      - wormhole
   tags:
     - firejail
 
 - name: Push magic-wormhole firejail profile
   ansible.builtin.copy:
-    src: firejail/wormhole.profile
-    dest: /usr/local/etc/firejail/wormhole.profile
+    src: wormhole.profile
+    dest: /etc/firejail/wormhole.profile
     mode: "0644"
-  notify:
-    - Activate firejail profiles
   tags:
     - firejail

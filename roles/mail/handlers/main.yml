@@ -1,6 +1,6 @@
 ---
 - name: Restart mailsync
-  ansible.builtin.service:
-    name: "mailsync@{{ user.name }}.timer"
-    state: restarted
-  when: mail.sync_on == "all"
+  ansible.builtin.include_tasks: roles/systemd/tasks/restart.yml
+  vars:
+    systemd_unit: mailsync.timer
+    systemd_user_unit: true

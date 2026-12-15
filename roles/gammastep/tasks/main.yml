@@ -1,38 +1,42 @@
 ---
-- name: Install gammastep and its indicator dependencies
+- name: Install gammastep
   community.general.pacman:
-    name:
-      - gammastep
-      - gtk3
-      - libappindicator-gtk3
-      - python-gobject
-      - python-xdg
-    state: present
+    name: gammastep
 
-- name: Run gammastep-indicator in graphical sessions
-  ansible.builtin.import_role:
-    name: session
-    tasks_from: packaged
+- name: Push gammastep run script
+  ansible.builtin.template:
+    src: gammastep-run.j2
+    dest: /usr/local/bin/gammastep-run
+    mode: "0755"
+
+- name: Run gammastep in graphical sessions
+  ansible.builtin.import_tasks: roles/session/tasks/packaged.yml
   vars:
-    session_unit_name: gammastep-indicator
+    session_unit_name: gammastep
 
-- name: Add settings drop-in to gammastep-indicator
+- name: Add settings drop-in to gammastep
   ansible.builtin.template:
     src: gammastep.conf.j2
-    dest: /etc/systemd/user/gammastep-indicator.service.d/gammastep.conf
+    dest: /etc/systemd/user/gammastep.service.d/gammastep.conf
     mode: "0644"
+  notify:
+    - Restart gammastep
 
 - name: Push location watcher
   ansible.builtin.template:
     src: gammastep-location.path.j2
     dest: /etc/systemd/user/gammastep-location.path
     mode: "0644"
+  notify:
+    - Restart gammastep
 
 - name: Push location restart service
   ansible.builtin.copy:
     src: gammastep-location.service
     dest: /etc/systemd/user/gammastep-location.service
     mode: "0644"
+  notify:
+    - Restart gammastep
 
 - name: Push fullscreen watcher
   ansible.builtin.copy:
@@ -41,16 +45,14 @@
     mode: "0755"
 
 - name: Run fullscreen watcher in graphical sessions
-  ansible.builtin.import_role:
-    name: session
-    tasks_from: unit
+  ansible.builtin.import_tasks: roles/session/tasks/unit.yml
   vars:
     session_unit_name: gammastep-fullscreen
     session_unit_description: Stop gammastep during fullscreen mpv
     session_unit_exec: /usr/local/bin/gammastep-fullscreen
 
 - name: Enable location watcher
-  ansible.builtin.file:
-    src: /etc/systemd/user/gammastep-location.path
-    dest: /etc/systemd/user/graphical-session.target.wants/gammastep-location.path
-    state: link
+  ansible.builtin.systemd_service:
+    name: gammastep-location.path
+    enabled: true
+    scope: global

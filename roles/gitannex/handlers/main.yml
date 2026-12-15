@@ -1,6 +1,6 @@
 ---
 - name: Restart git-annex
-  ansible.builtin.service:
-    name: "git-annex@{{ user.name }}.service"
-    state: restarted
-  when: gitannex is defined
+  ansible.builtin.include_tasks: roles/systemd/tasks/restart.yml
+  vars:
+    systemd_unit: git-annex.service
+    systemd_user_unit: true

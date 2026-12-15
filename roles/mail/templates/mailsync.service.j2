@@ -4,8 +4,8 @@ After=network.target
 
 [Service]
 Type=oneshot
+ImportCredential=mail-*
 ExecStart=/usr/local/bin/mailsync
 StandardOutput=journal
 StandardError=journal
-Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ user.uid }}/bus
 TimeoutStartSec=5min
